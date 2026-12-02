@@ -1,4 +1,5 @@
 import yaml
+from app.explain import build_explanation
 from app.models import Transaction, ScoreResult
 from app.model import FraudModel
 from app.rules import RuleEngine
@@ -6,7 +7,8 @@ from app.velocity import VelocityTracker, EMPTY
 
 
 class Scorer:
-    """Rules engine + velocity state + (optional) ML model. The model adds to the rule score."""
+    """Rules engine + velocity state + (optional) ML model. The model adds to the rule score.
+    Flagged transactions (review/block) also get an explanation."""
 
     def __init__(self, engine: RuleEngine, tracker: VelocityTracker | None = None,
                  model: FraudModel | None = None):
@@ -31,9 +33,12 @@ class Scorer:
             prob = self.model.predict_proba(txn)
             fired = fired + self.model.hits(prob)
         risk, decision = self.engine.decide(fired)
+        explanation = (build_explanation(decision, risk, fired, txn, velocity, self.model, prob)
+                       if decision != "approve" else None)
         return ScoreResult(txn_id=txn.txn_id, risk_score=round(risk, 3), decision=decision,
                            reasons=[r.name for r in fired],
-                           model_score=None if prob is None else round(prob, 5))
+                           model_score=None if prob is None else round(prob, 5),
+                           explanation=explanation)
 
     def describe(self) -> dict:
         return {**self.engine.describe(), "model": self.model.describe() if self.model else None}

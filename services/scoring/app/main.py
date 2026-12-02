@@ -1,6 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from app.config import settings
 from app.models import Transaction
 from app.pipeline import Processor
@@ -56,9 +56,24 @@ def score_txn(txn: Transaction, request: Request):
 @app.get("/stats")
 def stats(request: Request):
     p = request.app.state.processor
-    return {"counters": dict(p.counters), "rule_hits": dict(p.rule_hits), **request.app.state.storage.stats()}
+    return {"counters": dict(p.counters), "rule_hits": dict(p.rule_hits),
+            "latency_ms": p.latency_summary(), **request.app.state.storage.stats()}
 
 
 @app.get("/recent")
 def recent(request: Request, n: int = 20):
     return request.app.state.storage.recent(min(n, 200))
+
+
+@app.get("/cases")
+def list_cases(request: Request, status: str = "open", limit: int = 50):
+    """Flagged transactions waiting for an analyst. status=all returns every case."""
+    return request.app.state.storage.list_cases(None if status == "all" else status, min(limit, 200))
+
+
+@app.get("/cases/{txn_id}")
+def get_case(request: Request, txn_id: str):
+    case = request.app.state.storage.get_case(txn_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="case not found")
+    return case

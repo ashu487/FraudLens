@@ -1,4 +1,5 @@
-"""Storage interface. DuckDB locally, BigQuery on GCP (Week 7)."""
+"""Storage interface. DuckDB locally; BigQuery (analytics) + Firestore (cases) on GCP in Week 7."""
+import json
 import threading
 from abc import ABC, abstractmethod
 import duckdb
@@ -11,13 +12,20 @@ class Storage(ABC):
 
     @abstractmethod
     def save_if_new(self, txn: Transaction, result: ScoreResult) -> bool:
-        """Atomically store the result. Returns False if txn_id was already stored (idempotency)."""
+        """Atomically store the result (and, if flagged, its case). Returns False if the
+        txn_id was already stored (idempotency)."""
 
     @abstractmethod
     def stats(self) -> dict: ...
 
     @abstractmethod
     def recent(self, n: int = 20) -> list[dict]: ...
+
+    @abstractmethod
+    def list_cases(self, status: str | None = "open", limit: int = 50) -> list[dict]: ...
+
+    @abstractmethod
+    def get_case(self, txn_id: str) -> dict | None: ...
 
 
 class DuckDBStorage(Storage):
@@ -37,8 +45,27 @@ class DuckDBStorage(Storage):
                 scored_at TIMESTAMP DEFAULT current_timestamp
             )"""
         )
-        # migrate DB files created before the ML model existed
         self.con.execute("ALTER TABLE scored_transactions ADD COLUMN IF NOT EXISTS model_score DOUBLE")
+        # analyst work queue; the label/note/reviewed_at columns are filled in Week 6
+        self.con.execute(
+            """CREATE TABLE IF NOT EXISTS cases (
+                txn_id VARCHAR PRIMARY KEY,
+                status VARCHAR DEFAULT 'open',
+                decision VARCHAR,
+                risk_score DOUBLE,
+                model_score DOUBLE,
+                type VARCHAR,
+                amount DOUBLE,
+                account_id VARCHAR,
+                summary VARCHAR,
+                explanation VARCHAR,
+                is_fraud BOOLEAN,
+                analyst_label VARCHAR,
+                analyst_note VARCHAR,
+                reviewed_at TIMESTAMP,
+                created_at TIMESTAMP DEFAULT current_timestamp
+            )"""
+        )
 
     def seen(self, txn_id: str) -> bool:
         with self.lock:
@@ -51,13 +78,26 @@ class DuckDBStorage(Storage):
                 "SELECT 1 FROM scored_transactions WHERE txn_id = ?", [txn.txn_id]
             ).fetchone():
                 return False
-            self.con.execute(
-                """INSERT INTO scored_transactions
-                   (txn_id, type, amount, account_id, risk_score, decision, reasons, is_fraud, model_score)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                [txn.txn_id, txn.type, txn.amount, txn.account_id, result.risk_score,
-                 result.decision, ";".join(result.reasons), txn.is_fraud, result.model_score],
-            )
+            self.con.execute("BEGIN TRANSACTION")   # result + case succeed or fail together
+            try:
+                self.con.execute(
+                    """INSERT INTO scored_transactions
+                       (txn_id, type, amount, account_id, risk_score, decision, reasons, is_fraud, model_score)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    [txn.txn_id, txn.type, txn.amount, txn.account_id, result.risk_score,
+                     result.decision, ";".join(result.reasons), txn.is_fraud, result.model_score])
+                if result.decision != "approve" and result.explanation:
+                    self.con.execute(
+                        """INSERT INTO cases (txn_id, decision, risk_score, model_score, type, amount,
+                               account_id, summary, explanation, is_fraud)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        [txn.txn_id, result.decision, result.risk_score, result.model_score, txn.type,
+                         txn.amount, txn.account_id, result.explanation["summary"],
+                         json.dumps(result.explanation), txn.is_fraud])
+                self.con.execute("COMMIT")
+            except Exception:
+                self.con.execute("ROLLBACK")
+                raise
             return True
 
     def stats(self) -> dict:
@@ -72,9 +112,11 @@ class DuckDBStorage(Storage):
                     coalesce(sum(CASE WHEN decision = 'approve' AND NOT is_fraud THEN 1 ELSE 0 END), 0)
                    FROM scored_transactions WHERE is_fraud IS NOT NULL"""
             ).fetchone()
+            open_cases = self.con.execute("SELECT count(*) FROM cases WHERE status = 'open'").fetchone()[0]
         tp, fp, fn, tn = int(tp), int(fp), int(fn), int(tn)
         return {
             "by_decision": by_decision,
+            "open_cases": int(open_cases),
             "confusion": {"tp": tp, "fp": fp, "fn": fn, "tn": tn},
             "precision": round(tp / (tp + fp), 4) if tp + fp else None,
             "recall": round(tp / (tp + fn), 4) if tp + fn else None,
@@ -88,6 +130,30 @@ class DuckDBStorage(Storage):
                 "FROM scored_transactions ORDER BY scored_at DESC LIMIT ?", [n])
             cols = [c[0] for c in cur.description]
             return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+    def list_cases(self, status: str | None = "open", limit: int = 50) -> list[dict]:
+        sql = ("SELECT txn_id, status, decision, risk_score, model_score, type, amount, account_id, "
+               "summary, created_at FROM cases")
+        params: list = []
+        if status:
+            sql += " WHERE status = ?"
+            params.append(status)
+        sql += " ORDER BY created_at DESC LIMIT ?"
+        params.append(limit)
+        with self.lock:
+            cur = self.con.execute(sql, params)
+            cols = [c[0] for c in cur.description]
+            return [dict(zip(cols, row)) for row in cur.fetchall()]
+
+    def get_case(self, txn_id: str) -> dict | None:
+        with self.lock:
+            cur = self.con.execute("SELECT * FROM cases WHERE txn_id = ?", [txn_id])
+            row = cur.fetchone()
+            if row is None:
+                return None
+            case = dict(zip([c[0] for c in cur.description], row))
+        case["explanation"] = json.loads(case["explanation"]) if case["explanation"] else None
+        return case
 
 
 def get_storage(backend: str, **kw) -> Storage:

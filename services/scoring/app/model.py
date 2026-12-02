@@ -49,10 +49,7 @@ class FraudModel:
                  len(model.features), model.review_threshold, model.block_threshold)
         return model
 
-    def predict_proba(self, txn) -> float | None:
-        """Fraud probability, or None when the transaction type is outside the model's scope."""
-        if txn.type not in IN_SCOPE:
-            return None
+    def _features(self, txn) -> np.ndarray:
         hour = txn.step if txn.step is not None else txn.timestamp.hour
         cols = {
             "is_transfer": np.array([txn.type == "TRANSFER"]), "amount": np.array([txn.amount]),
@@ -60,9 +57,32 @@ class FraudModel:
             "new_org": np.array([txn.new_balance_org]), "old_dest": np.array([txn.old_balance_dest]),
             "new_dest": np.array([txn.new_balance_dest]),
         }
-        X = compute_features(cols, self.features)
+        return compute_features(cols, self.features)
+
+    def predict_proba(self, txn) -> float | None:
+        """Fraud score, or None when the transaction type is outside the model's scope."""
+        if txn.type not in IN_SCOPE:
+            return None
+        X = self._features(txn)
         with self._lock:
             return float(self.booster.inplace_predict(X)[0])
+
+    def explain(self, txn, top_n: int = 5) -> dict:
+        """TreeSHAP contributions (XGBoost's built-in pred_contribs). In log-odds units:
+        base_value + sum(all contributions) = margin, and score = sigmoid(margin)."""
+        X = self._features(txn)
+        with self._lock:
+            contribs = self.booster.predict(xgb.DMatrix(X), pred_contribs=True)[0]
+        base, values = float(contribs[-1]), contribs[:-1]
+        top = []
+        for i in np.argsort(-np.abs(values))[:top_n]:
+            if values[i] == 0:
+                continue
+            top.append({"feature": self.features[i], "value": round(float(X[0, i]), 4),
+                        "shap": round(float(values[i]), 4),
+                        "effect": "raises risk" if values[i] > 0 else "lowers risk"})
+        return {"base_value": round(base, 4), "margin": round(base + float(values.sum()), 4),
+                "top_features": top}
 
     def hits(self, prob: float | None) -> list[Rule]:
         if prob is None:

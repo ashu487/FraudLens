@@ -27,3 +27,4 @@ class ScoreResult(BaseModel):
     decision: str              # approve | review | block
     reasons: list[str] = []
     model_score: float | None = None   # ML fraud probability; None if no model / out of scope
+    explanation: dict | None = None    # why it was flagged; only set when decision != approve
