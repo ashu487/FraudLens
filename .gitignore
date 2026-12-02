@@ -25,3 +25,5 @@ models/*
 .vscode/
 infra/terraform/.terraform/
 *.tfstate*
+
+*.zip
