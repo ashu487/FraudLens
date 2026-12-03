@@ -27,6 +27,11 @@ class Storage(ABC):
     @abstractmethod
     def get_case(self, txn_id: str) -> dict | None: ...
 
+    @abstractmethod
+    def label_case(self, txn_id: str, label: str, note: str) -> str:
+        """Record an analyst label and close the case. Returns 'ok', 'not_found'
+        or 'already_labeled' (a label is never overwritten)."""
+
 
 class DuckDBStorage(Storage):
     def __init__(self, path: str):
@@ -138,7 +143,7 @@ class DuckDBStorage(Storage):
         if status:
             sql += " WHERE status = ?"
             params.append(status)
-        sql += " ORDER BY created_at DESC LIMIT ?"
+        sql += " ORDER BY risk_score DESC, created_at ASC LIMIT ?"
         params.append(limit)
         with self.lock:
             cur = self.con.execute(sql, params)
@@ -154,6 +159,20 @@ class DuckDBStorage(Storage):
             case = dict(zip([c[0] for c in cur.description], row))
         case["explanation"] = json.loads(case["explanation"]) if case["explanation"] else None
         return case
+
+    def label_case(self, txn_id: str, label: str, note: str) -> str:
+        with self.lock:
+            row = self.con.execute("SELECT analyst_label FROM cases WHERE txn_id = ?", [txn_id]).fetchone()
+            if row is None:
+                return "not_found"
+            if row[0] is not None:
+                return "already_labeled"
+            self.con.execute(
+                """UPDATE cases SET analyst_label = ?, analyst_note = ?,
+                   reviewed_at = current_timestamp, status = 'closed'
+                   WHERE txn_id = ?""",
+                [label, note, txn_id])
+            return "ok"
 
 
 def get_storage(backend: str, **kw) -> Storage:

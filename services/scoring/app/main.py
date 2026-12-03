@@ -1,6 +1,8 @@
 import logging
 from contextlib import asynccontextmanager
+from typing import Literal
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field
 from app.config import settings
 from app.models import Transaction
 from app.pipeline import Processor
@@ -77,3 +79,20 @@ def get_case(request: Request, txn_id: str):
     if case is None:
         raise HTTPException(status_code=404, detail="case not found")
     return case
+
+
+class LabelIn(BaseModel):
+    label: Literal["fraud", "legit"]
+    note: str = Field(default="", max_length=500)
+
+
+@app.post("/cases/{txn_id}/label")
+def label_case(txn_id: str, body: LabelIn, request: Request):
+    """Analyst verdict. Closes the case; a second label for the same case is refused (409)."""
+    storage = request.app.state.storage
+    outcome = storage.label_case(txn_id, body.label, body.note)
+    if outcome == "not_found":
+        raise HTTPException(status_code=404, detail="case not found")
+    if outcome == "already_labeled":
+        raise HTTPException(status_code=409, detail="case already labeled")
+    return storage.get_case(txn_id)

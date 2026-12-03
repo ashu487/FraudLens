@@ -24,3 +24,12 @@ services:
       - scoring
     volumes:
       - ./data:/data:ro
+
+  dashboard:
+    build: ./services/dashboard
+    depends_on:
+      - scoring
+    environment:
+      - SCORING_URL=http://scoring:8080
+    ports:
+      - "8501:8501"
