@@ -32,6 +32,11 @@ class Storage(ABC):
         """Record an analyst label and close the case. Returns 'ok', 'not_found'
         or 'already_labeled' (a label is never overwritten)."""
 
+    @abstractmethod
+    def labeled_cases(self) -> list[dict]:
+        """Every analyst-labeled case that has its transaction stored, as
+        [{"txn": <transaction dict>, "label": "fraud" | "legit"}, ...]. Used for retraining."""
+
 
 class DuckDBStorage(Storage):
     def __init__(self, path: str):
@@ -71,6 +76,8 @@ class DuckDBStorage(Storage):
                 created_at TIMESTAMP DEFAULT current_timestamp
             )"""
         )
+        # full transaction (JSON), so a labeled case can be turned back into a training row
+        self.con.execute("ALTER TABLE cases ADD COLUMN IF NOT EXISTS payload VARCHAR")
 
     def seen(self, txn_id: str) -> bool:
         with self.lock:
@@ -94,11 +101,11 @@ class DuckDBStorage(Storage):
                 if result.decision != "approve" and result.explanation:
                     self.con.execute(
                         """INSERT INTO cases (txn_id, decision, risk_score, model_score, type, amount,
-                               account_id, summary, explanation, is_fraud)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                               account_id, summary, explanation, is_fraud, payload)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         [txn.txn_id, result.decision, result.risk_score, result.model_score, txn.type,
                          txn.amount, txn.account_id, result.explanation["summary"],
-                         json.dumps(result.explanation), txn.is_fraud])
+                         json.dumps(result.explanation), txn.is_fraud, txn.model_dump_json()])
                 self.con.execute("COMMIT")
             except Exception:
                 self.con.execute("ROLLBACK")
@@ -143,7 +150,7 @@ class DuckDBStorage(Storage):
         if status:
             sql += " WHERE status = ?"
             params.append(status)
-        sql += " ORDER BY risk_score DESC, created_at ASC LIMIT ?"
+        sql += " ORDER BY risk_score DESC, created_at ASC, txn_id ASC LIMIT ?"
         params.append(limit)
         with self.lock:
             cur = self.con.execute(sql, params)
@@ -158,6 +165,7 @@ class DuckDBStorage(Storage):
                 return None
             case = dict(zip([c[0] for c in cur.description], row))
         case["explanation"] = json.loads(case["explanation"]) if case["explanation"] else None
+        case.pop("payload", None)   # internal, used for retraining only
         return case
 
     def label_case(self, txn_id: str, label: str, note: str) -> str:
@@ -173,6 +181,13 @@ class DuckDBStorage(Storage):
                    WHERE txn_id = ?""",
                 [label, note, txn_id])
             return "ok"
+
+    def labeled_cases(self) -> list[dict]:
+        with self.lock:
+            rows = self.con.execute(
+                """SELECT payload, analyst_label FROM cases
+                   WHERE analyst_label IS NOT NULL AND payload IS NOT NULL""").fetchall()
+        return [{"txn": json.loads(payload), "label": label} for payload, label in rows]
 
 
 def get_storage(backend: str, **kw) -> Storage:
