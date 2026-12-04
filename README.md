@@ -22,8 +22,8 @@ curl localhost:8080/health
 - [x] Week 1: scaffold, design doc
 - [x] Week 2: simulator + ingestion
 - [x] Week 3: rules engine
-- [ ] Week 4: ML model
-- [ ] Week 5: scoring pipeline + SHAP
-- [ ] Week 6: dashboard + feedback loop
-- [ ] Week 7: Terraform, CI/CD, GCP deploy, load test
+- [x] Week 4: ML model
+- [x] Week 5: scoring pipeline + SHAP
+- [x] Week 6: dashboard + feedback loop
+- [] Week 7: Terraform, CI/CD, GCP deploy, load test
 - [ ] Week 8: polish, demo, blog
