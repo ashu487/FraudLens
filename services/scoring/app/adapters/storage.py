@@ -196,4 +196,7 @@ class DuckDBStorage(Storage):
 def get_storage(backend: str, **kw) -> Storage:
     if backend == "duckdb":
         return DuckDBStorage(kw["path"])
+    if backend == "firestore":   # imported lazily, so local runs don't need the Google library
+        from app.adapters.firestore_storage import FirestoreStorage
+        return FirestoreStorage(kw["project"])
     raise ValueError(f"Unknown storage backend: {backend}")

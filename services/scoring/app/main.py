@@ -17,7 +17,7 @@ log = logging.getLogger("main")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    storage = get_storage(settings.storage_backend, path=settings.duckdb_path)
+    storage = get_storage(settings.storage_backend, path=settings.duckdb_path, project=settings.gcp_project)
     scorer = Scorer.from_file(settings.rules_config)
     log.info("loaded rules: %s; model: %s", [r.name for r in scorer.engine.rules],
              scorer.model.meta.get("feature_set") if scorer.model else "none (rules-only)")
