@@ -25,5 +25,5 @@ curl localhost:8080/health
 - [x] Week 4: ML model
 - [x] Week 5: scoring pipeline + SHAP
 - [x] Week 6: dashboard + feedback loop
-- [] Week 7: Terraform, CI/CD, GCP deploy, load test
+- [ ] Week 7: Terraform, CI/CD, GCP deploy, load test
 - [ ] Week 8: polish, demo, blog
