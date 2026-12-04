@@ -1,3 +1,5 @@
+import base64
+import binascii
 import logging
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -53,6 +55,37 @@ def score_txn(txn: Transaction, request: Request):
     if result is None:
         return {"status": status, "txn_id": txn.txn_id}
     return {"status": status, **result.model_dump()}
+
+
+class PushMessage(BaseModel):
+    """The message part of a Pub/Sub push request. data is base64-encoded."""
+    data: str = ""
+    messageId: str | None = None
+    publishTime: str | None = None
+    attributes: dict = {}
+
+
+class PushEnvelope(BaseModel):
+    message: PushMessage
+    subscription: str | None = None
+
+
+@app.post("/pubsub/push")
+def pubsub_push(envelope: PushEnvelope, request: Request):
+    """Push-subscription endpoint (used on Cloud Run instead of the pull consumer).
+
+    2xx = acknowledged. Bad data is rejected and acknowledged, because retrying cannot fix it.
+    A 5xx (an infrastructure error inside handle) makes Pub/Sub retry the message.
+    """
+    try:
+        raw = base64.b64decode(envelope.message.data, validate=True)
+    except (binascii.Error, ValueError):
+        log.warning("push message %s: data is not valid base64", envelope.message.messageId)
+        request.app.state.processor._inc("received")   # counted the same way as any other bad message
+        request.app.state.processor._inc("rejected")
+        return {"status": "rejected", "reason": "invalid base64"}
+    status = request.app.state.processor.handle(raw)
+    return {"status": status, "messageId": envelope.message.messageId}
 
 
 @app.get("/stats")
