@@ -34,11 +34,13 @@ def main():
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
-    _, open_cases = call("GET", f"{args.url}/cases?status=open&limit={args.limit}")
+    _, open_cases = call("GET", f"{args.url}/cases?status=open&usable=true&limit=200")
     counts = {"fraud": 0, "legit": 0, "skipped": 0}
     for case in open_cases or []:
+        if counts["fraud"] + counts["legit"] >= args.limit:
+            break
         _, detail = call("GET", f"{args.url}/cases/{case['txn_id']}")
-        truth = (detail or {}).get("is_fraud")
+        truth = detail.get("is_fraud")
         if truth is None:          # real traffic has no ground truth, so leave it for a human
             counts["skipped"] += 1
             continue

@@ -40,6 +40,9 @@ def labeled_rows(db_path: str, c1: float, c2: float) -> tuple[pd.DataFrame, dict
     rows = []
     for item in DuckDBStorage(db_path).labeled_cases():
         t = item["txn"]
+        if t is None:
+            skipped["no_transaction_stored"] += 1
+            continue
         if t["type"] not in tm.RISKY:
             skipped["other_type"] += 1
             continue
@@ -109,6 +112,10 @@ def main():
     lab, skipped = labeled_rows(args.db, c1, c2)
     print(f"Analyst-labeled cases usable for training: {len(lab)}  (skipped: {skipped})")
     if lab.empty:
+        if skipped["no_transaction_stored"]:
+            sys.exit("Labeled cases exist, but none has a stored transaction. They were labeled before "
+                     "transactions were stored with each case. Rebuild the stack (docker compose up --build) "
+                     "and label new cases.")
         sys.exit("No usable labeled cases yet. Label some cases in the dashboard first.")
     X_lab = compute_features(tm.feature_inputs(lab), names)
     y_lab = lab["isFraud"].to_numpy().astype(bool)

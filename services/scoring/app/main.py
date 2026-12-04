@@ -68,9 +68,11 @@ def recent(request: Request, n: int = 20):
 
 
 @app.get("/cases")
-def list_cases(request: Request, status: str = "open", limit: int = 50):
-    """Flagged transactions waiting for an analyst. status=all returns every case."""
-    return request.app.state.storage.list_cases(None if status == "all" else status, min(limit, 200))
+def list_cases(request: Request, status: str = "open", limit: int = 50, usable: bool = False):
+    """Flagged transactions waiting for an analyst. status=all returns every case.
+    usable=true returns only cases that have a stored transaction (usable for retraining)."""
+    return request.app.state.storage.list_cases(None if status == "all" else status,
+                                                min(limit, 200), usable)
 
 
 @app.get("/cases/{txn_id}")

@@ -22,7 +22,7 @@ class Storage(ABC):
     def recent(self, n: int = 20) -> list[dict]: ...
 
     @abstractmethod
-    def list_cases(self, status: str | None = "open", limit: int = 50) -> list[dict]: ...
+    def list_cases(self, status: str | None = "open", limit: int = 50, usable: bool = False) -> list[dict]: ...
 
     @abstractmethod
     def get_case(self, txn_id: str) -> dict | None: ...
@@ -34,8 +34,8 @@ class Storage(ABC):
 
     @abstractmethod
     def labeled_cases(self) -> list[dict]:
-        """Every analyst-labeled case that has its transaction stored, as
-        [{"txn": <transaction dict>, "label": "fraud" | "legit"}, ...]. Used for retraining."""
+        """Every analyst-labeled case, as [{"txn": <transaction dict or None>, "label": ...}, ...].
+        Used for retraining; a None txn means the case cannot be used."""
 
 
 class DuckDBStorage(Storage):
@@ -143,13 +143,15 @@ class DuckDBStorage(Storage):
             cols = [c[0] for c in cur.description]
             return [dict(zip(cols, row)) for row in cur.fetchall()]
 
-    def list_cases(self, status: str | None = "open", limit: int = 50) -> list[dict]:
+    def list_cases(self, status: str | None = "open", limit: int = 50, usable: bool = False) -> list[dict]:
         sql = ("SELECT txn_id, status, decision, risk_score, model_score, type, amount, account_id, "
                "summary, created_at FROM cases")
         params: list = []
         if status:
             sql += " WHERE status = ?"
             params.append(status)
+        if usable:   # only cases that have a stored transaction (usable for retraining)
+            sql += (" AND" if status else " WHERE") + " payload IS NOT NULL"
         sql += " ORDER BY risk_score DESC, created_at ASC, txn_id ASC LIMIT ?"
         params.append(limit)
         with self.lock:
@@ -165,7 +167,8 @@ class DuckDBStorage(Storage):
                 return None
             case = dict(zip([c[0] for c in cur.description], row))
         case["explanation"] = json.loads(case["explanation"]) if case["explanation"] else None
-        case.pop("payload", None)   # internal, used for retraining only
+        case["has_transaction"] = case.get("payload") is not None   # True = usable for retraining
+        case.pop("payload", None)
         return case
 
     def label_case(self, txn_id: str, label: str, note: str) -> str:
@@ -185,9 +188,9 @@ class DuckDBStorage(Storage):
     def labeled_cases(self) -> list[dict]:
         with self.lock:
             rows = self.con.execute(
-                """SELECT payload, analyst_label FROM cases
-                   WHERE analyst_label IS NOT NULL AND payload IS NOT NULL""").fetchall()
-        return [{"txn": json.loads(payload), "label": label} for payload, label in rows]
+                "SELECT payload, analyst_label FROM cases WHERE analyst_label IS NOT NULL").fetchall()
+        # txn is None for cases labeled before transactions were stored with each case
+        return [{"txn": json.loads(payload) if payload else None, "label": label} for payload, label in rows]
 
 
 def get_storage(backend: str, **kw) -> Storage:
