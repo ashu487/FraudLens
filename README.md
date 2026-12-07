@@ -43,7 +43,7 @@ Stop with `docker compose down`. To reset results, run `docker compose down` fir
 - `scripts/`: training, evaluation, retraining, load testing
 - `docs/`: design doc, model results, retraining and load-test reports
 - `tests/`: unit and integration tests
-- `infra/terraform`: not started
+- `infra/terraform`: out of scope (no cloud deployment)
 
 ## Roadmap
 - [x] Week 1: scaffold, data exploration
@@ -52,4 +52,4 @@ Stop with `docker compose down`. To reset results, run `docker compose down` fir
 - [x] Week 4: ML model
 - [x] Week 5: explanations, case queue, latency metrics
 - [x] Week 6: analyst labeling, dashboard, feedback loop
-- [x] Week 7: Pub/Sub push and Firestore (done locally); load test (done locally); Terraform, CI/CD and cloud deployment
+- [x] Week 7 (local): Pub/Sub push endpoint, Firestore storage (tested against the emulator), load test. Cloud deployment, Terraform and CI/CD are out of scope, by choice (cost)

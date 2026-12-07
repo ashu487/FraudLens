@@ -136,5 +136,7 @@ covers the last 5,000 messages and so can include earlier runs; the client numbe
 ## Status
 - Done: Weeks 1 to 6 (pipeline, rules, model, explanations, case queue, analyst labeling, dashboard, feedback loop).
 - Done locally: Pub/Sub push endpoint, Firestore storage (tested against the emulator), load test.
-- Not done: BigQuery sink, Terraform, cloud deployment, Workload Identity Federation CI/CD, monitoring, dead-letter
-  topic, a cloud load test, demo video, blog post.
+- Out of scope, by choice (cost): BigQuery sink, Terraform, cloud deployment, Workload Identity Federation CI/CD,
+  cloud monitoring, dead-letter topic, cloud load test. The Pub/Sub push endpoint and Firestore storage are written
+  for GCP and tested locally, but not deployed.
+- Remaining: demo video, blog post, resume bullets.
