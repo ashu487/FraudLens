@@ -51,7 +51,9 @@ def rules(request: Request):
 
 @app.post("/score")
 def score_txn(txn: Transaction, request: Request):
-    status, result = request.app.state.processor.process(txn)
+    processor = request.app.state.processor
+    processor._inc("received")   # same counting as the push and pull paths, so counters reconcile
+    status, result = processor.process(txn)
     if result is None:
         return {"status": status, "txn_id": txn.txn_id}
     return {"status": status, **result.model_dump()}
